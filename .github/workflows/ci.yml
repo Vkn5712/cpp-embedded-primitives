@@ -1,0 +1,96 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: ${{ matrix.compiler }} ${{ matrix.build }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {compiler: gcc, cc: gcc-14, cxx: g++-14, build: Release}
+          - {compiler: gcc, cc: gcc-14, cxx: g++-14, build: Debug}
+          - {compiler: clang, cc: clang-18, cxx: clang++-18, build: Release}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (warnings are errors)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.build }} -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "AddressSanitizer + UndefinedBehaviorSanitizer", sanitize: "address,undefined"}
+          - {name: "ThreadSanitizer", sanitize: "thread"}
+    steps:
+      - uses: actions/checkout@v4
+      # Newer kernels randomise more address bits than ThreadSanitizer's memory layout allows.
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DEP_SANITIZE=${{ matrix.sanitize }}
+      - run: cmake --build build
+      - name: Tests under the sanitizer
+        env:
+          TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1
+          ASAN_OPTIONS: detect_leaks=1:strict_init_order=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: ctest --test-dir build --output-on-failure
+
+  arm64-qemu:
+    name: ARM64 cross-compile, tests under QEMU
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq g++-aarch64-linux-gnu qemu-user > /dev/null
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-linux-gnu.cmake
+      - run: cmake --build build
+      - run: file build/ep_tests
+      - run: ctest --test-dir build --output-on-failure
+
+  windows:
+    name: MSVC
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure
+
+  benchmark:
+    name: Benchmark (${{ matrix.arch }})
+    needs: linux
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - {arch: x86-64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEP_BUILD_TESTS=OFF && cmake --build build
+      - name: Results
+        run: |
+          {
+            echo "## ${{ matrix.arch }} ($(nproc) vCPUs, $(uname -m))"
+            echo
+            ./build/ring_bench 5000000
+            echo
+            echo '```'
+            ./build/sensor_pipeline --rate 50000 --seconds 2 --check
+            echo
+            ./build/sensor_pipeline --rate 50000 --seconds 2 --work-us 30 --check
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
