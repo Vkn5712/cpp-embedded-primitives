@@ -173,8 +173,9 @@ int main(int argc, char** argv) {
         workers.submit([&, b] {
             double local_sq = 0, local_peak = 0;
             for (std::uint32_t i = 0; i < b->count; ++i) {
-                local_sq += static_cast<double>(b->magnitude[i]) * b->magnitude[i];
-                local_peak = std::max(local_peak, static_cast<double>(b->magnitude[i]));
+                const double m = static_cast<double>(b->magnitude[i]);
+                local_sq += m * m;
+                local_peak = std::max(local_peak, m);
             }
             {
                 std::lock_guard lock(stats_mutex);
