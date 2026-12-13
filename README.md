@@ -59,9 +59,13 @@ through `SpscRing` and through a `std::deque` behind a `std::mutex` of the same 
 | Machine | SpscRing | deque + mutex | Speed-up |
 |---|---|---|---|
 | Laptop, Windows, MSVC, 8 threads | 10.0 ns/item (100 M/s) | 146.7 ns/item (6.8 M/s) | 14.7x |
+| GitHub runner, x86-64, GCC, 4 vCPUs | 33.3 ns/item (30 M/s) | 95.9 ns/item (10.4 M/s) | 2.9x |
+| GitHub runner, ARM64 (native), GCC, 4 vCPUs | 12.9 ns/item (77.5 M/s) | 575.2 ns/item (1.7 M/s) | 44.6x |
 
-CI runs the same benchmark on x86-64 and on a native ARM64 runner; results are in the
-`benchmark` jobs' summaries.
+Single runs (each the median of 5 repetitions), so treat them as rough. The ring's cost stays in
+the same range everywhere; what swings is the mutex, whose cost under contention depends on the
+core count, the cache layout and how the OS parks waiting threads. On ARM64 the same pipeline
+also showed the tightest latency: p50 0.4 µs, p99.9 0.8 µs, max 78 µs at 50 kHz.
 
 ## Design notes
 
